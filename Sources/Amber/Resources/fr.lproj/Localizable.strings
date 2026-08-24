@@ -82,8 +82,8 @@
 "phaseTune.dayColorTemperature" = "Température de couleur de jour";
 "phaseTune.eveningBrightness" = "Luminosité du soir";
 "phaseTune.eveningColorTemperature" = "Température de couleur du soir";
-"advanced.backlight" = "Rétroéclairage mesuré";
-"advanced.backlight.value" = "Écran intégré : environ %.0f nits — une estimation modélisée à partir de l'échelle de luminosité du système, pas une mesure. En dessous de %.0f nits, Amber cesse d'assombrir, afin de ne jamais rendre l'écran moins lisible que sans lui.";
+"advanced.backlight" = "Rétroéclairage estimé";
+"advanced.backlight.value" = "Écran intégré : environ %.0f nits — une estimation modélisée à partir de l'échelle de luminosité d'usine de l'écran, pas une mesure. En dessous de %.0f nits, Amber cesse d'assombrir, afin de ne jamais rendre l'écran moins lisible que sans lui.";
 "advanced.backlight.unavailable" = "Illisible sur cet écran (moniteur externe ou Mac Intel). Amber n'applique qu'une atténuation relative.";
 "advanced.autoBrightness.system" = "Réglage macOS : confie le rétroéclairage au capteur de lumière ambiante";
 "advanced.autoBrightness.unsupported" = "Cet écran n'a pas de capteur de lumière ambiante (moniteur externe ou Mac Intel), le commutateur est donc indisponible. Amber n'applique qu'une atténuation relative.";

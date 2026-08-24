@@ -82,8 +82,8 @@
 "phaseTune.dayColorTemperature" = "Temperatura de color diurna";
 "phaseTune.eveningBrightness" = "Brillo vespertino";
 "phaseTune.eveningColorTemperature" = "Temperatura de color vespertina";
-"advanced.backlight" = "Retroiluminación medida";
-"advanced.backlight.value" = "Pantalla integrada: unos %.0f nits, una estimación modelada a partir de la escala de brillo del sistema, no una medición. Por debajo de %.0f nits, Amber deja de atenuar, para no volver la pantalla menos legible que sin él.";
+"advanced.backlight" = "Retroiluminación estimada";
+"advanced.backlight.value" = "Pantalla integrada: unos %.0f nits, una estimación modelada a partir de la escala de brillo de fábrica de la pantalla, no una medición. Por debajo de %.0f nits, Amber deja de atenuar, para no volver la pantalla menos legible que sin él.";
 "advanced.backlight.unavailable" = "No legible en esta pantalla (monitor externo o Mac Intel). Amber solo aplica atenuación relativa.";
 "advanced.autoBrightness.system" = "Ajuste de macOS: cede la retroiluminación al sensor de luz ambiental";
 "advanced.autoBrightness.unsupported" = "Esta pantalla no tiene sensor de luz ambiental (monitor externo o Mac Intel), así que el interruptor no está disponible. Amber solo aplica atenuación relativa.";

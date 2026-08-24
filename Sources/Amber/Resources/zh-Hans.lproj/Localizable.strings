@@ -82,8 +82,8 @@
 "phaseTune.dayColorTemperature" = "白天色温";
 "phaseTune.eveningBrightness" = "傍晚亮度";
 "phaseTune.eveningColorTemperature" = "傍晚色温";
-"advanced.backlight" = "实测背光";
-"advanced.backlight.value" = "内置屏约 %.0f nits —— 由系统亮度标度推算的模型值，不是实测值。低于 %.0f nits 时 Amber 会停止继续压暗，保证不会比不开它更难看清。";
+"advanced.backlight" = "背光估算值";
+"advanced.backlight.value" = "内置屏约 %.0f nits —— 由出厂亮度阶梯推算的模型值，不是实测值。低于 %.0f nits 时 Amber 会停止继续压暗，保证不会比不开它更难看清。";
 "advanced.backlight.unavailable" = "这块屏读不到（外接屏或 Intel Mac）。Amber 只施加相对衰减。";
 "advanced.autoBrightness.system" = "macOS 的设置，把背光交给环境光传感器";
 "advanced.autoBrightness.unsupported" = "这块屏没有环境光传感器（外接屏或 Intel Mac），开关不可用。Amber 只施加相对衰减。";

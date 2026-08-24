@@ -173,6 +173,9 @@ enum Diagnostics {
             print("✗ 无法写入 \(path)")
             return
         }
+        // 覆盖而不是从头叠写。同一个 --out 重跑时，如果旧文件比新的长，
+        // 旧数据的尾巴会留在新数据后面 —— 看上去像同一次采集里时间倒流了。
+        try? file.truncate(atOffset: 0)
         defer { try? file.close() }
 
         func append(_ line: String) {
@@ -327,7 +330,7 @@ enum Diagnostics {
         private static let baselineSeconds = 8.0
         private static let baselineTolerance = 1.2
 
-        /// 四个背光标度。分开跟踪每一个**各自**第一次动的时刻 —— 这是整个测试
+        /// 五个背光标度。分开跟踪每一个**各自**第一次动的时刻 —— 这是整个测试
         /// 的关键：只报「有没有反应」会掩盖「哪一个读数是死的」。
         private static let scaleNames = ["nits", "滑杆", "linear", "brightness", "rawBrightness"]
 
@@ -448,7 +451,19 @@ enum Diagnostics {
             //
             // 上一版在「任何一个标度动了」就收工，结果 1.0 秒滑杆一动就跳走，
             // 根本没给 nits 留时间 —— 那样得出的「nits 没动」是无效的。
-            // 现在必须盯到四个都动了、或者等满判据要求的时间为止。
+            // 现在必须盯到五个都动了、或者等满判据要求的时间为止。
+            //
+            // ⚠️ 两条已知的局限，都不影响判据本身，但会影响耗时和读法：
+            //
+            // 1. `allMoved` 在有死键的机器上**永远不成立**。Mac16,7 实测
+            //    `brightness` 与 `rawBrightness` 在 10478 行采样里各只有一个
+            //    distinct 值，所以每一步都会走满 holdSeconds，「有反应就收工」
+            //    在这类机器上拿不到。要修得把早退条件从「全部动过」改成
+            //    「首个响应之后再静置 N 秒没有新标度加入」，那会改变测量语义
+            //    （慢响应的标度会被记成死的），所以留到需要重跑 Gate A 时再定。
+            // 2. `nits` 与 `linear` **不是两个独立标度**：nits = linear × 满量程，
+            //    满量程是常数，所以两者的相对变化恒等，必定同时响应。分开列是为了
+            //    让输出直读，不要把「两个都动了」当成两份证据。
             for scale in movedScales(from: reference, to: reading) where latencies[scale] == nil {
                 latencies[scale] = elapsed
             }
@@ -473,7 +488,7 @@ enum Diagnostics {
             beep(allMoved ? "Glass" : "Basso")
             let pending = Self.scaleNames.filter { latencies[$0] == nil }
             print(allMoved
-                  ? String(format: "      ✓ %@：四个标度全部响应\n", name)
+                  ? String(format: "      ✓ %@：五个标度全部响应\n", name)
                   : String(format: "      ✗ %@：保持 %.0fs 后，%@ 始终未动\n",
                            name, elapsed, pending.joined(separator: "、")))
             outcomes.append(Outcome(name: name, levelRatio: levelRatio,
@@ -481,8 +496,8 @@ enum Diagnostics {
             finishStep()
         }
 
-        /// 四个标度里有哪些真的动了。分开报是这次测量的关键 ——
-        /// 只有 nits 不动 = 读数陈旧；四个一起不动 = 自动亮度确实没动手。
+        /// 五个标度里有哪些真的动了。分开报是这次测量的关键 ——
+        /// 只有 nits 不动 = 读数陈旧；五个一起不动 = 自动亮度确实没动手。
         private func movedScales(from reference: Reading?, to now: Reading) -> [String] {
             guard let reference else { return [] }
             var moved: [String] = []
@@ -492,6 +507,7 @@ enum Diagnostics {
             }
             check("nits", reference.nits, now.nits)
             check("滑杆", reference.slider, now.slider)
+            check("linear", reference.linear, now.linear)
             check("brightness", reference.brightness.map(Double.init),
                   now.brightness.map(Double.init))
             check("rawBrightness", reference.rawBrightness.map(Double.init),
@@ -575,7 +591,7 @@ enum Diagnostics {
                 print("""
 
                 判据二 · 系统环路有效：✗ 不通过
-                  光照变化 ≥2 倍并保持 60 秒，四个标度全部未动。
+                  光照变化 ≥2 倍并保持 60 秒，五个标度全部未动。
                   这会使 Schedule.liftAboveComfortFloor 的设计前提
                   （「macOS 已经按环境光降过一次背光」）在本机不成立。
                 """)
@@ -590,7 +606,7 @@ enum Diagnostics {
                 outcomes.allSatisfy { $0.latencies[scale] == nil }
             }
             guard !dead.isEmpty else {
-                print("           四个标度都会跟随，读数可信。")
+                print("           五个标度都会跟随，读数可信。")
                 return
             }
             print("""
@@ -680,7 +696,7 @@ enum Diagnostics {
         print(String(format: "level          %8.1f … %8.1f   变化 %.1f 倍（低端驻留 %.0fs，高端 %.0fs）",
                      minLevel, maxLevel, levelRatio, lowDwell, highDwell))
 
-        // 四个背光标度分开报。它们一起不动 = 背光真没动；只有 nits 不动 = 读数的问题。
+        // 五个背光标度分开报。它们一起不动 = 背光真没动；只有 nits 不动 = 读数的问题。
         let nitsSpan = span(samples.compactMap(\.nits))
         let sliderSpan = span(samples.compactMap(\.slider))
         let brightnessSpan = span(samples.compactMap { $0.brightness.map(Double.init) })
@@ -717,12 +733,12 @@ enum Diagnostics {
                      levelRatio, nitsSpan.relative * 100)))
 
         guard !backlightMoved else { return }
-        let othersMoved = sliderSpan.relative > 0 || brightnessSpan.relative > 0
-            || rawSpan.relative > 0
+        let othersMoved = sliderSpan.relative > 0 || linearSpan.relative > 0
+            || brightnessSpan.relative > 0 || rawSpan.relative > 0
         print(othersMoved
-            ? "          → 但滑杆 / brightness / rawBrightness 里有在动，"
+            ? "          → 但滑杆 / linear / brightness / rawBrightness 里有在动，"
               + "说明是 BrightnessMilliNits 这一个读数陈旧或量化，不是背光没动。"
-            : "          → 四个标度全部未动，说明不是读数问题，是自动亮度确实没有动手。"
+            : "          → 五个标度全部未动，说明不是读数问题，是自动亮度确实没有动手。"
               + "\n            这会使 Schedule.liftAboveComfortFloor 的设计前提"
               + "（「macOS 已经按环境光降过一次背光」）在本机不成立，需要先处理。")
     }
@@ -953,15 +969,21 @@ enum Diagnostics {
         // 诊断里必须能看见它由什么组成，否则又会被当成实测值。
         if let scale = BacklightReader.fullScaleNits(),
            let linear = BacklightReader.linearBrightness(),
-           let minMilli = BacklightReader.parameterField("BrightnessMilliNits", "min"),
+           let ladder = BacklightReader.marketingLadder(),
+           let bottom = ladder.first(where: { $0 > 0 }),
            let range = BacklightReader.linearUsableRange() {
-            print(String(format: "满量程 = 面板下限 %.3f nits ÷ linear 下限 %.5f = %.0f nits",
-                         minMilli / 1_000, range.lower, scale))
+            print(String(format: "出厂 SDR 阶梯（backlight-marketing-table，%d 档）：", ladder.count))
+            print("  " + ladder.map { String(format: "%.4g", $0) }.joined(separator: ", "))
+            print(String(format: "满量程 = 阶梯顶档 = %.0f nits", scale))
+            print(String(format: "交叉验证：最低非零档 %.1f ÷ 顶档 %.0f = %.7f，"
+                       + "linear 声明的可用下限 = %.7f%@",
+                         bottom, scale, bottom / scale, range.lower,
+                         abs(bottom / scale - range.lower) / range.lower < 0.01
+                            ? "   ✓ 两个来源一致" : "   ✗ 不一致"))
             print(String(format: "linear = %.4f  →  模型背光 %.1f nits", linear, linear * scale))
             if let registry = BacklightReader.registryNitsForDiagnostics() {
-                print(String(format: "对照：IORegistry 直接报出 %.1f nits%@", registry,
-                             abs(registry - linear * scale) / max(linear * scale, 1) > 0.2
-                                ? "（相差超过 20%，该键很可能是开机快照）" : ""))
+                print(String(format: "对照：IORegistry 的 BrightnessMilliNits.value = %.1f nits"
+                           + "（出厂常量 lMidPanel，不是读数，不该与上面相等）", registry))
             }
         }
         if let nits = BacklightReader.currentNits() {
@@ -1384,7 +1406,8 @@ enum Diagnostics {
     /// 背光模型的自洽性自检。
     ///
     /// 模型是推出来的，不是量出来的，所以能查的只有内部一致性：满量程落在合理
-    /// 区间、`linear` 落在自己声明的可用区间内、反解出的 nits 不越过满量程。
+    /// 区间、出厂阶梯与 `linear` 的可用下限互相对得上、`linear` 落在自己声明的
+    /// 可用区间内、反解出的 nits 不越过满量程。
     /// **这些都不能证明模型是对的** —— 那要靠色度计。它们只能挡住「某个私有符号
     /// 换了含义」这一类失效。
     private static func backlightModelCheck() {
@@ -1399,6 +1422,11 @@ enum Diagnostics {
         }
 
         assert(scale > 50 && scale < 5_000, "满量程 \(scale) nits 不像真的面板")
+        if let ladder = BacklightReader.marketingLadder(),
+           let bottom = ladder.first(where: { $0 > 0 }) {
+            assert(abs(bottom / scale - range.lower) / range.lower < 0.01,
+                   "出厂阶梯与 linear 可用下限对不上，两个来源之一的含义变了")
+        }
         assert(linear >= 0 && linear <= range.upper, "linear 越过了自己声明的可用上限")
         assert(nits <= scale * 1.001, "反解出的 nits 超过了满量程")
         assert(abs(nits - linear * scale) < 0.001, "currentNits 与模型不一致")

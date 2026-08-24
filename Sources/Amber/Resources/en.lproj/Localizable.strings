@@ -82,8 +82,8 @@
 "phaseTune.dayColorTemperature" = "Daytime color temperature";
 "phaseTune.eveningBrightness" = "Evening brightness";
 "phaseTune.eveningColorTemperature" = "Evening color temperature";
-"advanced.backlight" = "Measured backlight";
-"advanced.backlight.value" = "Built-in display: about %.0f nits — a modeled estimate from the system brightness scale, not a measurement. Below %.0f nits Amber stops dimming further, so it never makes the screen harder to read than leaving it off.";
+"advanced.backlight" = "Estimated backlight";
+"advanced.backlight.value" = "Built-in display: about %.0f nits — a modeled estimate from the display's factory brightness ladder, not a measurement. Below %.0f nits Amber stops dimming further, so it never makes the screen harder to read than leaving it off.";
 "advanced.backlight.unavailable" = "Not readable on this display (external monitor or Intel Mac). Amber applies relative attenuation only.";
 "advanced.autoBrightness.system" = "macOS setting—hands the backlight to the ambient light sensor";
 "advanced.autoBrightness.unsupported" = "This display has no ambient light sensor (external monitor or Intel Mac), so the switch is unavailable. Amber applies relative attenuation only.";

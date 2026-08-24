@@ -61,20 +61,20 @@ cd EyeCareAmber && ./build.sh --install
 
 `--ambient` 是唯一会去读传感器的诊断命令，但它输出的是**未经标定、没有单位的原始读数** —— 没有和照度计比对过，所以它不是 lux，也不能当 lux 用。运行中的程序不消费这个值，界面上也不会显示它。
 
-但在内置屏上，Amber 会估算由此得到的背光 nits。这补上了纯相对衰减补不上的那一环：同样的 ×0.75 系数，在 400 nits 背光下是 119 nits，在 30 nits 背光下只有 8.9 nits，而后者低于所有已发表的舒适下界。屏幕已经够暗时 Amber 就停止继续压暗 —— 保证任何情况下都不会比不开它更难看清。
+但在内置屏上，Amber 会估算由此得到的背光 nits。这补上了纯相对衰减补不上的那一环：深夜预设的相对输出，在 400 nits 背光下是 119 nits，在 30 nits 背光下只有 8.9 nits，而后者低于所有已发表的舒适下界。屏幕已经够暗时 Amber 就停止继续压暗 —— 保证任何情况下都不会比不开它更难看清。
 
-**IORegistry 直接报出的 nits 不能用。** 在一台 Mac16,7 / macOS 26.5.2 上那个键从不更新：遮住传感器后，macOS 一秒内就动了自己的亮度滑杆、屏幕肉眼可见地变化，而 `BrightnessMilliNits` 连续七小时逐字节不变，`brightness`、`rawBrightness`、`BrightnessMicroAmps` 同样冻结，`CurrentNits` 恒为 0。走 `backlight report / brightness report` 的 IOReport 通道拿到的是同一批死值，整个 IORegistry 再没有第二处发布 nits。该机报告 `new-backlight-architecture = Yes`，老键看来已经废弃。一个看起来合理的冻结值比没有值更糟 —— v1.1.0 发出去的正是这个，还把它当实测值显示。
+**IORegistry 直接报出的 nits 根本不是读数。** 在一台 Mac16,7 / macOS 26.5.2 上，`BrightnessMilliNits` 连续七小时逐字节不变，而同一时间遮住传感器会让 macOS 一秒内动自己的亮度滑杆、屏幕肉眼可见地变化。原因不是读数陈旧。同一个节点还发布 `backlight-calibration-parameters`，把它按 16.16 定点解开就能看到 `BrightnessMilliNits` 的每一个字段都是出厂常量：`min` 是 `lMinPanel`，0.9765 nits；`value` 是 `lMidPanel`，381.79 nits；`max` 是 `lMaxPanel`，1599.99 nits；`uncalMilliNits` 是 `lMidProduct`，140.0 nits。`CurrentNits` 恒为 0、以及 `backlight report / brightness report` 的 IOReport 通道给出同一批数值，都是同一个原因。一个看起来合理的冻结值比没有值更糟 —— v1.1.0 发出去的正是这个，还把它当实测值显示。
 
-所以这个数字是**模型值，不是实测值**，改由两个活的 `DisplayServices` 标度重建：
+所以这个数字是**模型值，不是实测值**，改由这块屏自己的出厂亮度阶梯重建：
 
 ```
-满量程 = 面板最小亮度 / linear 最小可用值
+满量程 = backlight-marketing-table 的顶档 = 600 nits
 nits   = linear × 满量程
 ```
 
-把 linear 当作与亮度成正比，有三条支撑：滑杆拉到底时它精确等于 1.0000（前提是关掉自动亮度，开着会被压到约 0.667）；与滑杆在整个行程上同向单调；以及由此反解出的满量程 —— 上述机器上是 586 nits —— 与该面板标称的 600 nits SDR 上限相差不到 3%。推导本身也自洽：「linear 的最小可用值」与「面板的最小亮度」指的是同一个物理点。面板下限取自 `BrightnessMilliNits.min`，那是结构性元数据，不是会冻结的那个 value。
+`backlight-marketing-table` 存的是 17 档 16.16 定点数 —— 0 加上键盘亮度键的 16 个档位 —— 依次是 0、1.0、2.03、4.11、8.31、16.83、34.11、69.12、140.0、167.9、201.4、241.6、289.8、347.7、417.0、500.2 与 600.0 nits。两个互不相干的来源指向同一个顶：`DisplayServicesGetLinearBrightnessUsableRange` 报出的下限精确等于 1/600，而阶梯的最低非零档除以顶档是 1.0/600.0。所以 linear 就是 nits 除以顶档；模型每次读取都重新核对这一致性，对不上就什么都不返回。600 nits 同时是 Apple 为这块屏公布的 SDR 峰值；容易混淆的是旁边两个数：1000 nits 是 HDR 持续全屏，1600 nits 是 HDR 峰值，也就是上面的 `lMaxPanel`。拿 HDR 的数去校验 SDR 的标度会得出错误的结果 —— 早先的版本就是这样得到 586 的。
 
-它从未与光度计比对过，所以界面上写的是「约 N nits，模型估算值」；模型建不起来的场合 —— 外接屏、Intel Mac、符号改名 —— 一律当作这块屏读不到，只按相对衰减执行时间曲线。
+它从未与光度计比对过，所以界面上写的是「约 N nits，模型估算值」；模型建不起来的场合 —— 外接屏、Intel Mac、符号改名 —— 一律当作这块屏读不到，只按相对衰减执行时间曲线。外接屏也没有替代方案：DDC/CI 的亮度控制（VESA MCCS 的 VCP 0x10）是无量纲的 0–100，不具备任何光度学含义；EDID 的 HDR 静态元数据块描述的是 HDR 能力，不是当前的 SDR 白场。所以在外接屏上 Amber 不做任何绝对值的断言。
 
 这套分工只在系统那一侧确实开着时才成立，所以高级设置里带了一个开关。它通过 `DisplayServices` 直接读写 macOS 的“自动调节亮度”——就是“系统设置 → 显示器”里的那一项。界面上的状态永远是从系统回读的，不会缓存成 Amber 自己的偏好；没有环境光传感器的屏幕上开关会被禁用。Amber 依旧不读照度、也不自己设置背光：写背光只会和它刚交还回去的那个控制环打架。
 
