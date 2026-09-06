@@ -1,0 +1,46 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx tsx \"/Users/tongtongtot/Desktop/algorithms/ai-companion/claude-companion/guard.ts\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx tsx \"/Users/tongtongtot/Desktop/algorithms/ai-companion/claude-companion/guard.ts\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx tsx \"/Users/tongtongtot/Desktop/algorithms/ai-companion/claude-companion/guard.ts\""
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx tsx \"/Users/tongtongtot/Desktop/algorithms/ai-companion/claude-companion/guard.ts\""
+          }
+        ]
+      }
+    ]
+  }
+}

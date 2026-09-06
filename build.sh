@@ -39,7 +39,14 @@ done
 # 单个 --arch 走的是原生路径，两次构建产出的布局完全一致。
 build_arch() {
   local arch="$1"
-  swift build -c release --arch "$arch" >&2
+  # `|| return 1` 不能省。函数的返回值是**最后一条**命令的，而
+  # `--show-bin-path` 只打印路径、不构建，永远返回 0 —— 它会把上一行
+  # 真正的构建失败整个遮蔽掉。而且 `set -e` 在
+  # `BIN_DIR="$(build_arch arm64)"` 这种命令替换赋值里不生效，兜不住。
+  # 后果实测过：`swift build` 报 error 退出，脚本照样把 .build 里**上一轮**
+  # 留下的陈旧二进制打进 .app，最后打印「✓ 已生成」。
+  # 这和下面资源 bundle 那处是同一类失效 —— 检查全绿，产物是错的。
+  swift build -c release --arch "$arch" >&2 || return 1
   swift build -c release --arch "$arch" --show-bin-path
 }
 
@@ -113,7 +120,12 @@ lipo -archs "$APP_DIR/Contents/MacOS/$APP_NAME" 2>/dev/null | sed 's/^/  架构�
 
 if $INSTALL; then
   echo "▸ 安装到 /Applications…"
-  pkill -x "$APP_NAME" 2>/dev/null || true
+  # 只杀 .app 里的 GUI 实例，**不要**用 `pkill -x "$APP_NAME"`。
+  # 诊断探针（`.build/debug/Amber --ambient --watch ...`）进程名同样是
+  # Amber，按名字杀会把正在采集的长跑探针一起带走 —— 那种任务可能已经
+  # 跑了几个小时，重来一次的代价远大于这次安装。匹配可执行文件的完整
+  # 路径就能把两者分开。
+  pkill -f "$APP_NAME.app/Contents/MacOS/$APP_NAME" 2>/dev/null || true
   sleep 0.5
   rm -rf "/Applications/$APP_NAME.app"
   cp -R "$APP_DIR" /Applications/

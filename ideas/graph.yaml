@@ -1,0 +1,9 @@
+version: 1
+agent: claude
+project: Amber
+overview: >
+  （运行 /ccscan 填写）
+
+endpoints: []
+
+ideas: []
