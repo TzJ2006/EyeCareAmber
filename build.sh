@@ -76,8 +76,10 @@ RESOURCE_BUNDLE="$BIN_DIR/${APP_NAME}_${APP_NAME}.bundle"
   exit 1
 }
 cp -R "$RESOURCE_BUNDLE" "$APP_DIR/Contents/Resources/"
+# 深度 3 而不是 2：Swift 6.4 起带 --arch 的构建也走新构建系统（.build/out/），
+# 产出嵌套布局 Contents/Resources/xx.lproj。Localization.lproj(for:) 按 resourceURL 找，两种布局都认。
 find "$APP_DIR/Contents/Resources/${APP_NAME}_${APP_NAME}.bundle" \
-     -maxdepth 2 -name "*.lproj" -print -quit | grep -q . || {
+     -maxdepth 3 -name "*.lproj" -print -quit | grep -q . || {
   echo "✗ 资源 bundle 里没有任何 .lproj"; exit 1
 }
 

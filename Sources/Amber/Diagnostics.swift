@@ -1227,9 +1227,11 @@ enum Diagnostics {
 
     private static func localizationCheck() {
         let codes = ["en", "fr", "es", "zh-Hans"]
+        // 用 resourceURL 而不是 bundleURL：Swift 6.4 的原生构建也开始产出
+        // Contents/Resources/ 嵌套布局，直接拼在 bundleURL 下会找不到 lproj。
+        let base = Bundle.module.resourceURL ?? Bundle.module.bundleURL
         let tables = codes.map { code -> [String: String] in
-            let url = Bundle.module.bundleURL
-                .appendingPathComponent("\(code).lproj/Localizable.strings")
+            let url = base.appendingPathComponent("\(code).lproj/Localizable.strings")
             guard let data = try? Data(contentsOf: url),
                   let table = try? PropertyListSerialization.propertyList(from: data,
                                                                            format: nil),
