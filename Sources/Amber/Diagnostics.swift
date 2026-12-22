@@ -84,7 +84,6 @@ enum Diagnostics {
         }
 
         let before = dump("原始")
-        controller.captureBaselines()
 
         let target = LightTarget(cct: cct, brightness: brightness, extraDim: 0, phase: .manual)
         let gain = target.gain
@@ -1186,7 +1185,6 @@ enum Diagnostics {
         print(String(format: "对照组（只写入再读回，未经任何处理）：%.6f", baselineNoise))
 
         let controller = GammaController()
-        controller.captureBaselines()
         controller.apply(LightTarget(cct: 2_300, brightness: 0.5,
                                      extraDim: 0, phase: .manual).gain)
         print("已施加 2300K × 0.5")
@@ -1541,7 +1539,7 @@ enum Diagnostics {
             let f = DateFormatter()
             f.dateFormat = "HH:mm"
             f.timeZone = TimeZone(identifier: "UTC")!
-            print("\(name) \(dateStr)  日出 \(f.string(from: e.sunrise)) UTC · 日落 \(f.string(from: e.sunset)) UTC")
+            print("\(name) \(dateStr)  日出 \(e.sunrise.map { f.string(from: $0) } ?? "—") UTC · 日落 \(f.string(from: e.sunset)) UTC")
         }
     }
 
@@ -1590,6 +1588,26 @@ enum Diagnostics {
         let dusk = target(after: 780, settings: standard, solar: solar)
         assert(abs(dusk.cct - 5_280) < 10 && abs(dusk.brightness - 0.8425) < 0.001,
                "黄昏过渡应在睡前段起点约为 5280K × 0.84")
+
+        let sunsetOnly = SolarProvider.appearanceEvents(on: wake, sunsetMinutes: 17 * 60 + 30, calendar: cal)
+        assert(sunsetOnly?.sunrise == nil && sunsetOnly?.sunset == solar.sunset)
+        assert(target(after: 780, settings: standard, solar: sunsetOnly) == dusk)
+
+        let ramp = wake.addingTimeInterval(825 * 60)
+        let dark = Schedule.evaluate(at: ramp, settings: standard, backlightNits: 10, calendar: cal)
+        assert(dark.isRamping && dark.target.brightness == 1)
+        assert(dark.nextUpdate.timeIntervalSince(ramp) > 20, "暗环境抬升不应导致最短步进")
+
+        var paused = standard
+        paused.pausedUntil = wake
+        var east = cal
+        east.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        assert(paused.localPauseEnd(calendar: east) == wake)
+        paused.pauseWakeTimeZone = cal.timeZone.identifier
+        assert(paused.localPauseEnd(calendar: east) == wake.addingTimeInterval(-8 * 3600))
+        let pending = Schedule.evaluate(at: wake.addingTimeInterval(-60), settings: paused, calendar: cal)
+        assert(pending.target.phase == .paused && pending.nextUpdate == wake)
+        assert(Schedule.evaluate(at: wake, settings: paused, calendar: cal).target.phase != .paused)
 
         var crossMidnight = standard
         crossMidnight.bedMinutes = 2 * 60

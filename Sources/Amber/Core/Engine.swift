@@ -36,8 +36,12 @@ final class Engine: ObservableObject {
         didSet {
             guard settings != oldValue else { return }
             settings.save()
-            if settings.launchAtLogin != oldValue.launchAtLogin {
-                syncLoginItem()
+            if settings.solarSource != oldValue.solarSource {
+                if settings.solarSource == .location {
+                    requestLocation()
+                } else {
+                    solar.cancelLocation()
+                }
             }
             refresh(force: true)
         }
@@ -45,7 +49,7 @@ final class Engine: ObservableObject {
 
     /// 菜单打开时才为 UI 做额外的状态推送。
     var menuIsOpen = false {
-        didSet { if menuIsOpen { refresh() } }
+        didSet { if menuIsOpen { readLoginStatus(); refresh() } }
     }
 
     // MARK: 依赖
@@ -66,13 +70,12 @@ final class Engine: ObservableObject {
         guard !started else { return }
         started = true
 
-        gamma.captureBaselines()
         solar.onSolarInfoChanged = { [weak self] in
             Task { @MainActor in self?.refresh(force: true) }
         }
 
         registerSystemObservers()
-        syncLoginItem()
+        readLoginStatus()
         refresh(force: true)
     }
 
@@ -88,10 +91,15 @@ final class Engine: ObservableObject {
     func refresh(force: Bool = false) {
         let now = Date()
 
-        // 暂停到期了就自动清掉
-        if let until = settings.pausedUntil, until <= now {
-            settings.pausedUntil = nil   // didSet 会再触发一次 refresh
-            return
+        if let end = settings.localPauseEnd() {
+            if end <= now {
+                resume()
+                return
+            }
+            if end != settings.pausedUntil {
+                setPause(until: end, wakeZone: Calendar.autoupdatingCurrent.timeZone.identifier)
+                return
+            }
         }
 
         let events = solar.events(on: now, settings: settings)
@@ -106,15 +114,22 @@ final class Engine: ObservableObject {
 
         // 顺手确认没被别的程序（系统「夜览」、其它显示工具）抢走 LUT。
         // 只读几个采样点，比一次定时器唤醒本身还便宜。
-        let stomped = !settings.forceOverlayMode && gamma.reassertIfStomped()
-        applyToDisplays(result.target, force: force || stomped)
+        if !settings.enabled || result.target.phase == .paused {
+            overlay.teardown()
+            gamma.restore()
+            usingOverlayFallback = false
+        } else {
+            let stomped = !settings.forceOverlayMode && gamma.updateStompedBaselines()
+            applyToDisplays(result.target, force: force || stomped)
+        }
 
         target = result.target
         metrics = ColorScience.metrics(for: result.target.effectiveGain)
         nextUpdate = result.nextUpdate
         displayCount = GammaController.activeDisplays().count
 
-        scheduleNextWake(at: result.nextUpdate, ramping: result.isRamping)
+        scheduleNextWake(at: result.nextUpdate, ramping: result.isRamping,
+                         paused: result.target.phase == .paused)
     }
 
     private func applyToDisplays(_ t: LightTarget, force: Bool) {
@@ -122,7 +137,7 @@ final class Engine: ObservableObject {
 
         if settings.forceOverlayMode {
             gamma.restore()
-            overlay.update(dim: t.extraDim, tint: gain)
+            overlay.update(dim: t.extraDim, tint: gain, excluding: gamma.unrestoredDisplays)
             usingOverlayFallback = true
             return
         }
@@ -136,16 +151,16 @@ final class Engine: ObservableObject {
         } else {
             // 有显示器写不进 LUT，让覆盖层把颜色也接管过去。
             usingOverlayFallback = true
-            overlay.update(dim: max(t.extraDim, 0.05), tint: gain)
+            overlay.update(dim: max(t.extraDim, 0.05), tint: gain, excluding: gamma.unrestoredDisplays)
         }
     }
 
-    private func scheduleNextWake(at date: Date, ramping: Bool) {
+    private func scheduleNextWake(at date: Date, ramping: Bool, paused: Bool) {
         timer?.cancel()
 
         let delay = max(date.timeIntervalSinceNow, 1)
         // 斜坡期精度要求高一点；平台期给 5 分钟余量，让内核尽量合并唤醒。
-        let leeway: DispatchTimeInterval = ramping ? .seconds(5) : .seconds(300)
+        let leeway: DispatchTimeInterval = .seconds(paused ? 1 : (ramping ? 5 : 300))
 
         let t = DispatchSource.makeTimerSource(queue: .main)
         t.schedule(deadline: .now() + delay, leeway: leeway)
@@ -169,7 +184,6 @@ final class Engine: ObservableObject {
         ] {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.gamma.reassert()
                     self?.refresh(force: true)
                 }
             }
@@ -217,30 +231,32 @@ final class Engine: ObservableObject {
 
     func setEnabled(_ on: Bool) {
         settings.enabled = on
-        if !on {
-            overlay.teardown()
-            gamma.restore()
-            gamma.captureBaselines()
-        }
+    }
+
+    private func setPause(until: Date?, wakeZone: String? = nil) {
+        var updated = settings
+        updated.pausedUntil = until
+        updated.pauseWakeTimeZone = wakeZone
+        settings = updated
     }
 
     func pause(for interval: TimeInterval) {
-        settings.pausedUntil = Date().addingTimeInterval(interval)
+        setPause(until: Date().addingTimeInterval(interval))
     }
 
     func pauseUntilTomorrow() {
-        let cal = Calendar.current
+        let cal = Calendar.autoupdatingCurrent
         let wake = settings.wakeMinutes
         var next = cal.date(bySettingHour: (wake / 60) % 24, minute: wake % 60,
                             second: 0, of: Date()) ?? Date()
         if next <= Date() {
             next = cal.date(byAdding: .day, value: 1, to: next) ?? next
         }
-        settings.pausedUntil = next
+        setPause(until: next, wakeZone: cal.timeZone.identifier)
     }
 
     func resume() {
-        settings.pausedUntil = nil
+        setPause(until: nil)
     }
 
     var isPaused: Bool {
@@ -261,35 +277,45 @@ final class Engine: ObservableObject {
     }
 
     func requestLocation() {
+        guard solar.locationState != .requesting else { return }
         solar.requestCoordinateOnce { [weak self] coord in
-            Task { @MainActor in
-                guard let self else { return }
-                if let coord {
-                    self.settings.latitude = coord.latitude
-                    self.settings.longitude = coord.longitude
-                    self.settings.solarSource = .location
-                } else if self.settings.solarSource == .location {
-                    self.settings.solarSource = .systemAppearance
-                }
-            }
+            guard let self, self.settings.solarSource == .location else { return }
+            self.objectWillChange.send()
+            guard let coord else { return }
+            var updated = self.settings
+            updated.latitude = coord.latitude
+            updated.longitude = coord.longitude
+            self.settings = updated
         }
+        objectWillChange.send()
     }
 
     // MARK: - 登录项
 
-    private func syncLoginItem() {
+    @Published private(set) var loginStatus = SMAppService.Status.notRegistered
+    @Published private(set) var loginError: String?
+
+    private func readLoginStatus() {
+        loginStatus = SMAppService.mainApp.status
+        loginError = nil
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        defer { loginStatus = service.status }
+        loginError = nil
         do {
-            if settings.launchAtLogin {
-                if SMAppService.mainApp.status != .enabled {
-                    try SMAppService.mainApp.register()
+            if enabled {
+                if service.status == .requiresApproval {
+                    SMAppService.openSystemSettingsLoginItems()
+                } else if service.status != .enabled {
+                    try service.register()
                 }
-            } else {
-                if SMAppService.mainApp.status == .enabled {
-                    try SMAppService.mainApp.unregister()
-                }
+            } else if service.status == .enabled || service.status == .requiresApproval {
+                try service.unregister()
             }
         } catch {
-            NSLog("Amber: 登录项设置失败 - \(error.localizedDescription)")
+            loginError = error.localizedDescription
         }
     }
 }

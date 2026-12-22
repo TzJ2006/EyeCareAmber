@@ -14,6 +14,7 @@ final class OverlayController {
 
     private var windows: [NSScreen: NSWindow] = [:]
     private var currentColor: NSColor = .clear
+    private var excluded = Set<CGDirectDisplayID>()
     private var active = false
 
     init() {
@@ -28,7 +29,8 @@ final class OverlayController {
     /// - Parameters:
     ///   - dim: 额外调暗 0…1。
     ///   - tint: 需要覆盖层同时负责染色时（LUT 不可用）传入线性增益，否则传 nil。
-    func update(dim: Double, tint: RGBGain?) {
+    func update(dim: Double, tint: RGBGain?, excluding: Set<CGDirectDisplayID> = []) {
+        excluded = excluding
         let color = Self.color(dim: dim, tint: tint)
 
         guard color.alphaComponent > 0.002 else {
@@ -86,7 +88,11 @@ final class OverlayController {
     }
 
     private func syncWindows() {
-        let screens = Set(NSScreen.screens)
+        let screens = Set(NSScreen.screens.filter { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32
+            else { return excluded.isEmpty }
+            return !excluded.contains(id)
+        })
 
         // 拔掉的屏幕，收掉窗口
         for (screen, window) in windows where !screens.contains(screen) {

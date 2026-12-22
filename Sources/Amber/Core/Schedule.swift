@@ -97,7 +97,7 @@ enum Schedule {
     static func evaluate(at now: Date, settings s: Settings,
                          solar: SolarClock.Events? = nil,
                          backlightNits: Double? = nil,
-                         calendar: Calendar = .current) -> ScheduleResult {
+                         calendar: Calendar = .autoupdatingCurrent) -> ScheduleResult {
 
         guard s.enabled else {
             return ScheduleResult(target: .neutral, nextUpdate: now.addingTimeInterval(maxSleep),
@@ -154,7 +154,8 @@ enum Schedule {
         if flat {
             next = min(segmentEnd, now.addingTimeInterval(maxSleep))
         } else {
-            let holdMinutes = holdTime(from: elapsed, current: target, a: a, b: b, settings: s)
+            let holdMinutes = holdTime(from: elapsed, current: target, a: a, b: b, settings: s,
+                                       backlightNits: backlightNits)
             next = min(segmentEnd, now.addingTimeInterval(holdMinutes * 60))
         }
 
@@ -238,9 +239,11 @@ enum Schedule {
     /// 曲线平缓的两端能睡十几分钟，最陡的中段才每几十秒醒一次 —— 同样的视觉平滑度，
     /// 唤醒次数比固定 60 秒步进少一个数量级。
     private static func holdTime(from elapsed: Double, current: LightTarget,
-                                 a: Key, b: Key, settings s: Settings) -> Double {
+                                 a: Key, b: Key, settings s: Settings,
+                                 backlightNits: Double?) -> Double {
         func exceedsThreshold(at t: Double) -> Bool {
-            let probe = sample(elapsed: t, from: a, to: b, settings: s)
+            let probe = liftAboveComfortFloor(sample(elapsed: t, from: a, to: b, settings: s),
+                                              backlightNits: backlightNits)
             let miredDelta = abs(1_000_000 / probe.cct - 1_000_000 / current.cct)
             return miredDelta >= cctStepMired
                 || abs(probe.brightness - current.brightness) >= levelStep

@@ -61,7 +61,9 @@
 "solar.location.explanation" = "Obtient et mémorise les coordonnées une fois, puis calcule tout localement sans suivi continu.";
 "solar.manual.explanation" = "Saisissez les coordonnées à 0,1° près ; l’erreur reste inférieure à une minute.";
 "solar.autoAppearanceWarning" = "L’apparence du système n’est pas réglée sur Automatique. Choisissez Automatique dans Réglages Système › Apparence.";
-"solar.learnedTimes" = "Lever %@ · Coucher %@";
+"solar.learnedTimes" = "Coucher du soleil %@";
+"login.approve" = "Autoriser le lancement dans Réglages Système";
+"solar.denied" = "Accès à la position refusé. Autorisez-le dans Réglages Système et réessayez.";
 "solar.learned" = "Appris : %@";
 "solar.waiting" = "En attente du premier changement d’apparence du jour…";
 "solar.relocate" = "Actualiser la position";

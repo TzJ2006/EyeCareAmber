@@ -110,9 +110,20 @@ struct Settings: Codable, Equatable {
     var globalExtraDim: Double = 0.0
     /// 暂停到什么时候（nil = 没暂停）。
     var pausedUntil: Date?
-    var launchAtLogin = false
+    var pauseWakeTimeZone: String?
     /// 强制用覆盖窗口代替 Gamma LUT（某些外接屏 / 采集卡场景下需要）。
     var forceOverlayMode = false
+
+    /// 起床时刻按当地钟表时间恢复，固定时长暂停则保留绝对时间。
+    func localPauseEnd(calendar: Calendar = .autoupdatingCurrent) -> Date? {
+        guard let until = pausedUntil, let zone = pauseWakeTimeZone,
+              zone != calendar.timeZone.identifier, let original = TimeZone(identifier: zone)
+        else { return pausedUntil }
+        var source = calendar
+        source.timeZone = original
+        let parts = source.dateComponents([.year, .month, .day, .hour, .minute], from: until)
+        return calendar.date(from: parts) ?? until
+    }
 
     // MARK: 取值范围
     /// 下限 1950 K 而非 1800：约 1930 K 以下蓝通道增益已被 clamp 成 0，
@@ -240,7 +251,7 @@ extension Settings {
         sciencePresetVersion = v(.sciencePresetVersion, 1)
         language           = v(.language, d.language)
         globalExtraDim     = v(.globalExtraDim, d.globalExtraDim)
-        launchAtLogin      = v(.launchAtLogin, d.launchAtLogin)
+        pauseWakeTimeZone  = try? c.decode(String.self, forKey: .pauseWakeTimeZone)
         forceOverlayMode   = v(.forceOverlayMode, d.forceOverlayMode)
         latitude           = try? c.decode(Double.self, forKey: .latitude)
         longitude          = try? c.decode(Double.self, forKey: .longitude)

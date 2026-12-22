@@ -61,7 +61,9 @@
 "solar.location.explanation" = "Get and cache the coordinates once, then calculate locally without continuous location access.";
 "solar.manual.explanation" = "Enter coordinates to 0.1° precision; the resulting error is under one minute.";
 "solar.autoAppearanceWarning" = "System appearance is not Automatic, so sunset events are unavailable. Choose Automatic in System Settings › Appearance.";
-"solar.learnedTimes" = "Sunrise %@ · Sunset %@";
+"solar.learnedTimes" = "Sunset %@";
+"login.approve" = "Allow login in System Settings";
+"solar.denied" = "Location access denied. Allow it in System Settings and retry.";
 "solar.learned" = "Learned: %@";
 "solar.waiting" = "Waiting for today's first appearance change…";
 "solar.relocate" = "Update location";

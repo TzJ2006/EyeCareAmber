@@ -7,7 +7,7 @@ import Foundation
 enum SolarClock {
 
     struct Events {
-        var sunrise: Date
+        var sunrise: Date?
         var sunset: Date
         /// 民用暮光结束（太阳低于地平线 6°）—— 天真正黑下来的时刻。
         var duskEnd: Date
@@ -19,7 +19,7 @@ enum SolarClock {
     private static let civilZenith = 96.0
 
     static func events(on date: Date, latitude: Double, longitude: Double,
-                       calendar: Calendar = .current) -> Events? {
+                       calendar: Calendar = .autoupdatingCurrent) -> Events? {
         let comps = calendar.dateComponents([.year, .month, .day], from: date)
         guard let year = comps.year, let month = comps.month, let day = comps.day,
               let midnight = calendar.startOfDay(for: date) as Date?

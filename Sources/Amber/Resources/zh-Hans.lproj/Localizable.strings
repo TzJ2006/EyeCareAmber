@@ -61,7 +61,9 @@
 "solar.location.explanation" = "只取一次坐标并缓存，之后全部本地计算，不会持续定位。";
 "solar.manual.explanation" = "自己填经纬度，精确到 0.1° 即可（误差小于 1 分钟）。";
 "solar.autoAppearanceWarning" = "系统外观不是“自动”，收不到日落信号。请到 系统设置 › 外观 选择“自动”。";
-"solar.learnedTimes" = "日出 %@ · 日落 %@";
+"solar.learnedTimes" = "日落 %@";
+"login.approve" = "前往系统设置允许登录时启动";
+"solar.denied" = "定位权限被拒绝，请在系统设置中允许定位后重试。";
 "solar.learned" = "已学到：%@";
 "solar.waiting" = "等待今天的第一次外观切换…";
 "solar.relocate" = "重新定位";

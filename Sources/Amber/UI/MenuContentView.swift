@@ -1,3 +1,4 @@
+import ServiceManagement
 import AppKit
 import SwiftUI
 
@@ -365,8 +366,14 @@ struct MenuContentView: View {
                 solarSourceStatus
             }
 
-            Toggle(tr("advanced.launchAtLogin"), isOn: s.launchAtLogin)
+            Toggle(tr("advanced.launchAtLogin"), isOn: Binding(
+                get: { engine.loginStatus == .enabled }, set: engine.setLaunchAtLogin))
                 .font(.system(size: 12))
+            if engine.loginStatus == .requiresApproval {
+                Button(tr("login.approve")) { SMAppService.openSystemSettingsLoginItems() }
+            } else if let error = engine.loginError {
+                Text(error).font(.caption).foregroundStyle(.orange)
+            }
 
             Toggle(isOn: s.forceOverlayMode) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -457,12 +464,24 @@ struct MenuContentView: View {
         case .location:
             HStack(spacing: 8) {
                 Button(tr("solar.relocate")) { engine.requestLocation() }
+                    .disabled(engine.solar.locationState == .requesting)
                     .controlSize(.small)
                 if let lat = engine.settings.latitude, let lon = engine.settings.longitude {
                     Text(String(format: "%.2f, %.2f", lat, lon))
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            switch engine.solar.locationState {
+            case .requesting:
+                ProgressView().controlSize(.small)
+            case .denied:
+                Text(tr("solar.denied")).font(.caption).foregroundStyle(.orange)
+            case .failed(let message):
+                Text(message).font(.caption).foregroundStyle(.orange)
+            default:
+                EmptyView()
             }
 
         case .manual:
@@ -523,6 +542,7 @@ struct MenuContentView: View {
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
+        f.timeZone = .autoupdatingCurrent
         f.dateFormat = "HH:mm"
         return f
     }()
@@ -677,16 +697,21 @@ private struct TimelineStrip: View {
     var body: some View {
         GeometryReader { geo in
             let now = Date()
-            let cal = Calendar.current
+            let cal = Calendar.autoupdatingCurrent
             let midnight = cal.startOfDay(for: now)
             let steps = max(Int(geo.size.width / 2), 40)
-            let events = solar.events(on: now, settings: settings)
+            let preview: Settings = {
+                var value = settings
+                value.pausedUntil = nil
+                return value
+            }()
+            let events = solar.events(on: now, settings: preview)
 
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
                     ForEach(0..<steps, id: \.self) { i in
                         let t = midnight.addingTimeInterval(Double(i) / Double(steps) * 86_400)
-                        let r = Schedule.evaluate(at: t, settings: settings, solar: events)
+                        let r = Schedule.evaluate(at: t, settings: preview, solar: events)
                         Rectangle().fill(swatch(r.target.gain))
                     }
                 }
@@ -714,12 +739,12 @@ private struct TimeField: View {
     var body: some View {
         DatePicker("", selection: Binding(
             get: {
-                Calendar.current.date(bySettingHour: (minutes / 60) % 24,
+                Calendar.autoupdatingCurrent.date(bySettingHour: (minutes / 60) % 24,
                                       minute: minutes % 60, second: 0,
                                       of: Date()) ?? Date()
             },
             set: { newDate in
-                let c = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                let c = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: newDate)
                 minutes = (c.hour ?? 0) * 60 + (c.minute ?? 0)
             }
         ), displayedComponents: .hourAndMinute)
@@ -738,9 +763,9 @@ private struct CoordField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 9)).foregroundStyle(.tertiary)
-            TextField("", value: Binding(
-                get: { value ?? 0 },
-                set: { value = $0.clamped(to: range) }
+            TextField("—", value: Binding<Double?>(
+                get: { value },
+                set: { value = $0?.clamped(to: range) }
             ), format: .number.precision(.fractionLength(2)))
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 11, design: .monospaced))

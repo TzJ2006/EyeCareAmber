@@ -32,8 +32,9 @@ final class GammaController {
     private var appliedGain: RGBGain?
 
     /// 上一次写入是否有显示器失败（用于自动回落到覆盖层）。
-    private(set) var lastApplyFailed = false
-    private(set) var isActive = false
+    private var lastApplyFailed = false
+    private var owned = Set<CGDirectDisplayID>()
+    private var isActive: Bool { !owned.isEmpty }
 
     // MARK: - 显示器枚举
 
@@ -47,23 +48,11 @@ final class GammaController {
 
     // MARK: - 基线
 
-    /// 读取当前 LUT 作为基线。
-    /// 只能在「还没施加过」或「刚 restore 过」的时候调用，否则会把我们自己的效果叠进基线。
-    func captureBaselines() {
-        baselines.removeAll(keepingCapacity: true)
-        for id in Self.activeDisplays() {
-            captureBaseline(for: id)
-        }
-    }
-
     /// 只读取单台显示器的基线，不影响其它已记录的基线。
     /// 用于热插拔：新接上的显示器 LUT 还没被我们动过，单独读是安全的。
     private func captureBaseline(for id: CGDirectDisplayID) {
         let capacity = CGDisplayGammaTableCapacity(id)
-        guard capacity > 1 else {
-            baselines[id] = Self.identity(size: 256)
-            return
-        }
+        guard capacity > 1 else { return }
         var red = [CGGammaValue](repeating: 0, count: Int(capacity))
         var green = red
         var blue = red
@@ -74,16 +63,8 @@ final class GammaController {
             baselines[id] = Baseline(red: Array(red.prefix(n)),
                                      green: Array(green.prefix(n)),
                                      blue: Array(blue.prefix(n)))
-        } else {
-            baselines[id] = Self.identity(size: Int(capacity))
         }
-    }
-
-    private static func identity(size: Int) -> Baseline {
-        let n = max(size, 2)
-        var ramp = [CGGammaValue](repeating: 0, count: n)
-        for i in 0..<n { ramp[i] = CGGammaValue(Double(i) / Double(n - 1)) }
-        return Baseline(red: ramp, green: ramp, blue: ramp)
+        // 没读出校准表时不写入，避免用猜测的线性斜坡覆盖用户校准。
     }
 
     // MARK: - 施加
@@ -94,8 +75,10 @@ final class GammaController {
     /// - Returns: 是否全部成功。
     @discardableResult
     func apply(_ gain: RGBGain, force: Bool = false) -> Bool {
+        if lastApplyFailed && !force { return false }
+        if !isActive { baselines.removeAll(keepingCapacity: true) }
         if !force, let applied = appliedGain, applied == gain, isActive {
-            return !lastApplyFailed
+            return true
         }
 
         let displays = Self.activeDisplays()
@@ -125,13 +108,20 @@ final class GammaController {
             }
             if CGSetDisplayTransferByTable(id, UInt32(n), red, green, blue) != .success {
                 allOK = false
+            } else {
+                owned.insert(id)
             }
         }
 
+        guard allOK else {
+            // 全屏覆盖层启用前撤销已成功的写入。等唤醒或配置变化再尝试 LUT。
+            restore()
+            lastApplyFailed = true
+            return false
+        }
         appliedGain = gain
-        lastApplyFailed = !allOK
-        isActive = true
-        return allOK
+        lastApplyFailed = false
+        return true
     }
 
     /// 交还控制权：把开机时抓到的原始 LUT 一字不差地写回去。
@@ -143,25 +133,22 @@ final class GammaController {
     ///
     /// 写回自己抓的基线是无损的：我们抓的就是动手之前那一份。
     func restore() {
-        guard isActive else { return }
-
-        var restoredAll = true
-        for id in Self.activeDisplays() {
-            guard let base = baselines[id] else { restoredAll = false; continue }
-            if CGSetDisplayTransferByTable(id, UInt32(base.red.count),
-                                           base.red, base.green, base.blue) != .success {
-                restoredAll = false
-            }
-        }
-        // 只有在确实没有基线可写时才退回系统恢复 —— 有损总比停在琥珀色好。
-        if !restoredAll {
-            CGDisplayRestoreColorSyncSettings()
-        }
-
         appliedGain = nil
-        isActive = false
         lastApplyFailed = false
+        guard isActive else { return }
+        owned.formIntersection(Self.activeDisplays())
+        for id in Array(owned) {
+            guard let base = baselines[id],
+                  CGSetDisplayTransferByTable(id, UInt32(base.red.count),
+                                              base.red, base.green, base.blue) == .success else {
+                NSLog("Amber: 无法恢复显示器 %u 的 LUT", id)
+                continue
+            }
+            owned.remove(id)
+        }
     }
+
+    var unrestoredDisplays: Set<CGDirectDisplayID> { owned }
 
     /// 显示器配置变化（插拔、改分辨率、切主屏）后调用。
     ///
@@ -170,15 +157,7 @@ final class GammaController {
     func handleDisplayReconfiguration() {
         let live = Set(Self.activeDisplays())
         baselines = baselines.filter { live.contains($0.key) }
-        if let gain = appliedGain {
-            apply(gain, force: true)
-        }
-    }
-
-    /// 从睡眠 / 锁屏唤醒后强制重写 —— WindowServer 有时会把 LUT 恢复成默认。
-    func reassert() {
-        guard let gain = appliedGain else { return }
-        apply(gain, force: true)
+        owned.formIntersection(live)
     }
 
     /// 检查 LUT 是否被外部程序覆写（系统「夜览」、其它显示工具、显卡驱动…），
@@ -187,7 +166,7 @@ final class GammaController {
     /// 只读几个采样点，微秒级，可以在每次定时唤醒时顺手做掉。
     /// - Returns: 是否发生了重新接管。
     @discardableResult
-    func reassertIfStomped() -> Bool {
+    func updateStompedBaselines() -> Bool {
         guard isActive, let gain = appliedGain else { return false }
 
         let er = CGGammaValue(pow(max(gain.r, 0), 1 / Self.displayGamma))
@@ -219,7 +198,6 @@ final class GammaController {
             baselines.removeValue(forKey: id)
             captureBaseline(for: id)
         }
-        apply(gain, force: true)
         return true
     }
 }

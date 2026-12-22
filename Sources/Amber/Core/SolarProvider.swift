@@ -40,10 +40,7 @@ enum SolarSource: String, Codable, CaseIterable {
 /// 三条路径都收敛到同一个出口 `events(on:)`，`Schedule` 完全不需要知道数据从哪来。
 final class SolarProvider: NSObject, CLLocationManagerDelegate {
 
-    /// 从系统外观切换学到的日出 / 日落（当地时间的分钟数）。
-    private var learnedSunriseMinutes: Int? {
-        didSet { persistLearned() }
-    }
+    /// 只使用切深色的时刻，避免把早晨开盖时间当成日出。
     private var learnedSunsetMinutes: Int? {
         didSet { persistLearned() }
     }
@@ -73,26 +70,26 @@ final class SolarProvider: NSObject, CLLocationManagerDelegate {
 
     // MARK: - 出口
 
-    func events(on date: Date, settings: Settings, calendar: Calendar = .current)
+    func events(on date: Date, settings: Settings, calendar: Calendar = .autoupdatingCurrent)
         -> SolarClock.Events? {
         switch settings.solarSource {
         case .off:
             return nil
 
         case .systemAppearance:
-            guard let riseM = learnedSunriseMinutes, let setM = learnedSunsetMinutes,
-                  let midnight = calendar.startOfDay(for: date) as Date?
-            else { return nil }
-            let sunrise = midnight.addingTimeInterval(Double(riseM) * 60)
-            let sunset = midnight.addingTimeInterval(Double(setM) * 60)
-            return SolarClock.Events(sunrise: sunrise,
-                                     sunset: sunset,
-                                     duskEnd: sunset.addingTimeInterval(30 * 60))
+            return Self.appearanceEvents(on: date, sunsetMinutes: learnedSunsetMinutes, calendar: calendar)
 
         case .location, .manual:
             guard let lat = settings.latitude, let lon = settings.longitude else { return nil }
             return SolarClock.events(on: date, latitude: lat, longitude: lon, calendar: calendar)
         }
+    }
+
+    static func appearanceEvents(on date: Date, sunsetMinutes: Int?, calendar: Calendar) -> SolarClock.Events? {
+        guard let minutes = sunsetMinutes, (0..<1440).contains(minutes),
+              let sunset = calendar.date(bySettingHour: minutes / 60, minute: minutes % 60,
+                                         second: 0, of: date) else { return nil }
+        return SolarClock.Events(sunrise: nil, sunset: sunset, duskEnd: sunset.addingTimeInterval(30 * 60))
     }
 
     /// 系统外观是否设为「自动」。不是的话，`.systemAppearance` 收不到任何信号。
@@ -104,15 +101,9 @@ final class SolarProvider: NSObject, CLLocationManagerDelegate {
         UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
     }
 
-    /// 已经学到过日落时刻了吗（用于 UI 提示「还在等今天的第一次切换」）。
-    var hasLearnedSchedule: Bool {
-        learnedSunriseMinutes != nil && learnedSunsetMinutes != nil
-    }
-
     func learnedDescription(in language: AppLanguage) -> String? {
-        guard let r = learnedSunriseMinutes, let s = learnedSunsetMinutes else { return nil }
-        return language.format("solar.learnedTimes",
-                               Settings.format(minutes: r), Settings.format(minutes: s))
+        guard let minutes = learnedSunsetMinutes else { return nil }
+        return language.format("solar.learnedTimes", Settings.format(minutes: minutes))
     }
 
     // MARK: - 系统外观监听
@@ -125,25 +116,17 @@ final class SolarProvider: NSObject, CLLocationManagerDelegate {
         guard Self.systemAppearanceIsAuto, lastAppearanceIsDark != isDark else { return }
 
         let now = Date()
-        let cal = Calendar.current
+        let cal = Calendar.autoupdatingCurrent
         let minutes = cal.component(.hour, from: now) * 60 + cal.component(.minute, from: now)
 
         // 防呆：系统的自动切换不会在正午或凌晨发生，出现异常值就忽略。
-        if isDark {
-            guard (14 * 60)...(23 * 60 + 30) ~= minutes else { return }
-            learnedSunsetMinutes = minutes
-        } else {
-            guard (3 * 60)...(11 * 60) ~= minutes else { return }
-            learnedSunriseMinutes = minutes
-        }
+        guard isDark, (14 * 60)...(23 * 60 + 30) ~= minutes else { return }
+        learnedSunsetMinutes = minutes
         onSolarInfoChanged?()
     }
 
     private func loadLearned() {
         let d = UserDefaults.standard
-        if d.object(forKey: Keys.sunrise) != nil {
-            learnedSunriseMinutes = d.integer(forKey: Keys.sunrise)
-        }
         if d.object(forKey: Keys.sunset) != nil {
             learnedSunsetMinutes = d.integer(forKey: Keys.sunset)
         }
@@ -151,12 +134,10 @@ final class SolarProvider: NSObject, CLLocationManagerDelegate {
 
     private func persistLearned() {
         let d = UserDefaults.standard
-        if let r = learnedSunriseMinutes { d.set(r, forKey: Keys.sunrise) }
         if let s = learnedSunsetMinutes { d.set(s, forKey: Keys.sunset) }
     }
 
     private enum Keys {
-        static let sunrise = "com.amber.learnedSunrise"
         static let sunset = "com.amber.learnedSunset"
     }
 
@@ -197,6 +178,11 @@ final class SolarProvider: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    func cancelLocation() {
+        tearDownLocationManager()
+        locationState = .idle
+    }
+
     private func tearDownLocationManager() {
         manager?.stopUpdatingLocation()
         manager?.delegate = nil
@@ -205,6 +191,7 @@ final class SolarProvider: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        guard m === manager else { return }
         switch m.authorizationStatus {
         case .notDetermined:
             break
@@ -220,13 +207,14 @@ final class SolarProvider: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let coord = locations.last?.coordinate else { return }
+        guard m === manager, let coord = locations.last?.coordinate else { return }
         locationState = .resolved
         onCoordinate?(coord)
     }
 
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
-        locationState = .failed(error.localizedDescription)
+        guard m === manager else { return }
+        locationState = (error as? CLError)?.code == .denied ? .denied : .failed(error.localizedDescription)
         let cb = onCoordinate
         tearDownLocationManager()
         cb?(nil)

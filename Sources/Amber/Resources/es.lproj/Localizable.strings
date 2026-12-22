@@ -61,7 +61,9 @@
 "solar.location.explanation" = "Obtiene y guarda las coordenadas una vez; después calcula todo localmente sin seguimiento continuo.";
 "solar.manual.explanation" = "Introduce coordenadas con una precisión de 0,1°; el error será inferior a un minuto.";
 "solar.autoAppearanceWarning" = "La apariencia del sistema no está en Automático. Elige Automático en Ajustes del Sistema › Apariencia.";
-"solar.learnedTimes" = "Amanecer %@ · Atardecer %@";
+"solar.learnedTimes" = "Puesta de sol %@";
+"login.approve" = "Permitir el inicio en Ajustes del Sistema";
+"solar.denied" = "Ubicación denegada. Permite el acceso en Ajustes del Sistema y vuelve a intentarlo.";
 "solar.learned" = "Aprendido: %@";
 "solar.waiting" = "Esperando el primer cambio de apariencia de hoy…";
 "solar.relocate" = "Actualizar ubicación";
