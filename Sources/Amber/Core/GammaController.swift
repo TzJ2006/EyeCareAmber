@@ -20,21 +20,43 @@ final class GammaController {
     /// 想得到线性光域的增益 g，要写入 g^(1/γ)。
     private static let displayGamma: Double = 2.2
 
-    private struct Baseline {
+    struct Baseline: Equatable {
         var red: [CGGammaValue]
         var green: [CGGammaValue]
         var blue: [CGGammaValue]
     }
 
+    /// 供自检注入的内存替身，默认直接走 CoreGraphics。
+    struct Backend {
+        var activeDisplays: () -> [CGDirectDisplayID] = GammaController.activeDisplays
+        var onlineDisplays: () -> [CGDirectDisplayID] = GammaController.onlineDisplays
+        var readTable: (CGDirectDisplayID) -> Baseline? = GammaController.cgReadTable
+        var writeTable: (CGDirectDisplayID, Baseline) -> Bool = GammaController.cgWriteTable
+    }
+
+    private let backend: Backend
+
     /// 各显示器「我们动手之前」的原始 LUT —— 里面含用户的 ColorSync 校准，
     /// 必须在它基础上叠加，不能覆盖掉。
+    ///
+    /// 只有在该屏确认 `restore()` 写回成功或物理离线时才移除；休眠中的屏
+    /// 硬件仍留着我们的暖色 LUT，删掉基线会导致唤醒时把暖色误当成原始校准。
     private var baselines: [CGDirectDisplayID: Baseline] = [:]
-    private var appliedGain: RGBGain?
+
+    /// 按显示器维度记录当前实际写入的线性增益。
+    ///
+    /// 不能只存一个全局 `appliedGain`：部分或全部显示器休眠期间如果目标变化，
+    /// 单值会被覆盖，等休眠屏唤醒（硬件仍留着旧 LUT）时 `updateStompedBaselines()`
+    /// 会误判为外部覆写，把旧暖色 LUT 当成新基线存下来，白天再也恢复不回白色。
+    private var appliedGains: [CGDirectDisplayID: RGBGain] = [:]
 
     /// 上一次写入是否有显示器失败（用于自动回落到覆盖层）。
     private var lastApplyFailed = false
-    private var owned = Set<CGDirectDisplayID>()
-    private var isActive: Bool { !owned.isEmpty }
+    private var isActive: Bool { !appliedGains.isEmpty }
+
+    init(backend: Backend = Backend()) {
+        self.backend = backend
+    }
 
     // MARK: - 显示器枚举
 
@@ -46,23 +68,43 @@ final class GammaController {
         return Array(ids.prefix(Int(count)))
     }
 
-    // MARK: - 基线
+    /// 含休眠中但仍物理连接的显示器，用于区分「休眠」和「拔线」。
+    /// `CGGetActiveDisplayList` 会剔除休眠中的屏幕，拿它清理基线或状态会把休眠屏误当离线。
+    static func onlineDisplays() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
+        return Array(ids.prefix(Int(count)))
+    }
 
-    /// 只读取单台显示器的基线，不影响其它已记录的基线。
-    /// 用于热插拔：新接上的显示器 LUT 还没被我们动过，单独读是安全的。
-    private func captureBaseline(for id: CGDirectDisplayID) {
+    private static func cgReadTable(for id: CGDirectDisplayID) -> Baseline? {
         let capacity = CGDisplayGammaTableCapacity(id)
-        guard capacity > 1 else { return }
+        guard capacity > 1 else { return nil }
         var red = [CGGammaValue](repeating: 0, count: Int(capacity))
         var green = red
         var blue = red
         var sampleCount: UInt32 = 0
         let err = CGGetDisplayTransferByTable(id, capacity, &red, &green, &blue, &sampleCount)
-        if err == .success, sampleCount > 1 {
-            let n = Int(sampleCount)
-            baselines[id] = Baseline(red: Array(red.prefix(n)),
-                                     green: Array(green.prefix(n)),
-                                     blue: Array(blue.prefix(n)))
+        guard err == .success, sampleCount > 1 else { return nil }
+        let n = Int(sampleCount)
+        return Baseline(red: Array(red.prefix(n)),
+                        green: Array(green.prefix(n)),
+                        blue: Array(blue.prefix(n)))
+    }
+
+    private static func cgWriteTable(for id: CGDirectDisplayID, table: Baseline) -> Bool {
+        CGSetDisplayTransferByTable(id, UInt32(table.red.count),
+                                    table.red, table.green, table.blue) == .success
+    }
+
+    // MARK: - 基线
+
+    /// 只读取单台显示器的基线，不影响其它已记录的基线。
+    /// 用于热插拔：新接上的显示器 LUT 还没被我们动过，单独读是安全的。
+    private func captureBaseline(for id: CGDirectDisplayID) {
+        if let table = backend.readTable(id) {
+            baselines[id] = table
         }
         // 没读出校准表时不写入，避免用猜测的线性斜坡覆盖用户校准。
     }
@@ -76,12 +118,15 @@ final class GammaController {
     @discardableResult
     func apply(_ gain: RGBGain, force: Bool = false) -> Bool {
         if lastApplyFailed && !force { return false }
-        if !isActive { baselines.removeAll(keepingCapacity: true) }
-        if !force, let applied = appliedGain, applied == gain, isActive {
+
+        let displays = backend.activeDisplays()
+        // 所有显示器都在休眠时不动 `appliedGains` 也不标记失败，等唤醒后按原状态续上。
+        guard !displays.isEmpty else { return !lastApplyFailed }
+
+        if !force, displays.allSatisfy({ appliedGains[$0] == gain }) {
             return true
         }
 
-        let displays = Self.activeDisplays()
         // 补齐还没有基线的显示器（首次运行或热插拔）。必须在写入循环之前做完，
         // 否则中途读基线会把已经写进去的效果当成「原始校准」。
         for id in displays where baselines[id] == nil {
@@ -106,10 +151,10 @@ final class GammaController {
                 green[i] = base.green[i] * eg
                 blue[i]  = base.blue[i]  * eb
             }
-            if CGSetDisplayTransferByTable(id, UInt32(n), red, green, blue) != .success {
+            if !backend.writeTable(id, Baseline(red: red, green: green, blue: blue)) {
                 allOK = false
             } else {
-                owned.insert(id)
+                appliedGains[id] = gain
             }
         }
 
@@ -119,7 +164,6 @@ final class GammaController {
             lastApplyFailed = true
             return false
         }
-        appliedGain = gain
         lastApplyFailed = false
         return true
     }
@@ -133,31 +177,39 @@ final class GammaController {
     ///
     /// 写回自己抓的基线是无损的：我们抓的就是动手之前那一份。
     func restore() {
-        appliedGain = nil
         lastApplyFailed = false
         guard isActive else { return }
-        owned.formIntersection(Self.activeDisplays())
-        for id in Array(owned) {
-            guard let base = baselines[id],
-                  CGSetDisplayTransferByTable(id, UInt32(base.red.count),
-                                              base.red, base.green, base.blue) == .success else {
+
+        // 先清掉已经物理断开的屏；休眠中的屏仍在 online 列表里，保留基线等唤醒再还原。
+        let online = Set(backend.onlineDisplays())
+        if !online.isEmpty {
+            baselines = baselines.filter { online.contains($0.key) }
+            appliedGains = appliedGains.filter { online.contains($0.key) }
+        }
+
+        let active = Set(backend.activeDisplays())
+        for id in Array(appliedGains.keys) where active.contains(id) {
+            guard let base = baselines[id], backend.writeTable(id, base) else {
                 NSLog("Amber: 无法恢复显示器 %u 的 LUT", id)
                 continue
             }
-            owned.remove(id)
+            appliedGains.removeValue(forKey: id)
+            // 确认已经无损写回后再释放基线，这样下次重新启用时能捕获到用户可能换过的新 ColorSync 描述文件。
+            baselines.removeValue(forKey: id)
         }
     }
 
-    var unrestoredDisplays: Set<CGDirectDisplayID> { owned }
+    var unrestoredDisplays: Set<CGDirectDisplayID> { Set(appliedGains.keys) }
 
     /// 显示器配置变化（插拔、改分辨率、切主屏）后调用。
     ///
-    /// 已知显示器的基线不会因为别的显示器被插拔而改变，所以保留；
-    /// 新出现的显示器由 `apply` 里的补齐逻辑单独读取。
+    /// 只按 `onlineDisplays()` 清理真正断开的屏，绝不用 `activeDisplays()` ——
+    /// 否则显示器休眠触发重配置时会丢掉基线，唤醒后把暖色 LUT 误当成原始校准。
     func handleDisplayReconfiguration() {
-        let live = Set(Self.activeDisplays())
-        baselines = baselines.filter { live.contains($0.key) }
-        owned.formIntersection(live)
+        let online = Set(backend.onlineDisplays())
+        guard !online.isEmpty else { return }
+        baselines = baselines.filter { online.contains($0.key) }
+        appliedGains = appliedGains.filter { online.contains($0.key) }
     }
 
     /// 检查 LUT 是否被外部程序覆写（系统「夜览」、其它显示工具、显卡驱动…），
@@ -167,27 +219,27 @@ final class GammaController {
     /// - Returns: 是否发生了重新接管。
     @discardableResult
     func updateStompedBaselines() -> Bool {
-        guard isActive, let gain = appliedGain else { return false }
-
-        let er = CGGammaValue(pow(max(gain.r, 0), 1 / Self.displayGamma))
-        let eg = CGGammaValue(pow(max(gain.g, 0), 1 / Self.displayGamma))
-        let eb = CGGammaValue(pow(max(gain.b, 0), 1 / Self.displayGamma))
+        guard isActive else { return false }
 
         var stompedDisplays: [CGDirectDisplayID] = []
-        for id in Self.activeDisplays() {
-            guard let base = baselines[id] else { continue }
-            let cap = CGDisplayGammaTableCapacity(id)
-            var r = [CGGammaValue](repeating: 0, count: Int(cap)), g = r, b = r
-            var n: UInt32 = 0
-            guard CGGetDisplayTransferByTable(id, cap, &r, &g, &b, &n) == .success,
-                  n > 1 else { continue }
+        for id in backend.activeDisplays() {
+            guard let base = baselines[id],
+                  let gain = appliedGains[id],
+                  let current = backend.readTable(id),
+                  current.red.count > 1 else { continue }
+
+            // 线性增益 → 编码域增益（按该显示器自己实际写入的 gain 比对，避免休眠错配）。
+            let er = CGGammaValue(pow(max(gain.r, 0), 1 / Self.displayGamma))
+            let eg = CGGammaValue(pow(max(gain.g, 0), 1 / Self.displayGamma))
+            let eb = CGGammaValue(pow(max(gain.b, 0), 1 / Self.displayGamma))
 
             // 取四分之三高度处采样：顶端容易被各种钳位掩盖差异。
-            let readIdx = Int(n) * 3 / 4
+            let readIdx = current.red.count * 3 / 4
             let baseIdx = base.red.count * 3 / 4
             let expected = (base.red[baseIdx] * er, base.green[baseIdx] * eg, base.blue[baseIdx] * eb)
-            let drift = max(abs(r[readIdx] - expected.0),
-                            max(abs(g[readIdx] - expected.1), abs(b[readIdx] - expected.2)))
+            let drift = max(abs(current.red[readIdx] - expected.0),
+                            max(abs(current.green[readIdx] - expected.1),
+                                abs(current.blue[readIdx] - expected.2)))
             if drift > 0.004 { stompedDisplays.append(id) }
         }
 

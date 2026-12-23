@@ -59,6 +59,7 @@ final class Engine: ObservableObject {
 
     private var timer: DispatchSourceTimer?
     private var started = false
+    private var wakeCheck: DispatchWorkItem?
 
     private init() {
         settings = Settings.load()
@@ -82,6 +83,7 @@ final class Engine: ObservableObject {
     func shutdown() {
         timer?.cancel()
         timer = nil
+        wakeCheck?.cancel()
         overlay.teardown()
         gamma.restore()
     }
@@ -114,7 +116,7 @@ final class Engine: ObservableObject {
 
         // 顺手确认没被别的程序（系统「夜览」、其它显示工具）抢走 LUT。
         // 只读几个采样点，比一次定时器唤醒本身还便宜。
-        if !settings.enabled || result.target.phase == .paused {
+        if result.target.gain == .identity && result.target.extraDim == 0 {
             overlay.teardown()
             gamma.restore()
             usingOverlayFallback = false
@@ -184,14 +186,27 @@ final class Engine: ObservableObject {
         ] {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.refresh(force: true)
+                    guard let self else { return }
+                    self.refresh(force: true)
+                    // WindowServer 可能在唤醒通知之后才激活屏幕。合并同一次唤醒的通知。
+                    self.wakeCheck?.cancel()
+                    let check = DispatchWorkItem { [weak self] in
+                        MainActor.assumeIsolated { self?.refresh(force: true) }
+                    }
+                    self.wakeCheck = check
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: check)
                 }
             }
         }
 
         workspace.addObserver(forName: NSWorkspace.willSleepNotification,
                               object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.timer?.cancel() }
+            MainActor.assumeIsolated {
+                self?.wakeCheck?.cancel()
+                self?.timer?.cancel()
+                self?.overlay.teardown()
+                self?.gamma.restore()
+            }
         }
 
         // 显示器插拔 / 改分辨率 / 换色彩描述文件
@@ -200,7 +215,8 @@ final class Engine: ObservableObject {
                 .addFlag, .removeFlag, .enabledFlag, .disabledFlag,
                 .setModeFlag, .setMainFlag, .desktopShapeChangedFlag,
             ]
-            guard !flags.intersection(interesting).isEmpty else { return }
+            guard !flags.contains(.beginConfigurationFlag),
+                  !flags.intersection(interesting).isEmpty else { return }
             // 回调在 CG 的线程上，切回主线程再动状态。
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

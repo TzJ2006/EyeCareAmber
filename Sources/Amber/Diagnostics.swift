@@ -1220,6 +1220,7 @@ enum Diagnostics {
         melanopicCurve()
         solarCheck()
         scheduleBoundaryCheck()
+        gammaSleepBaselineCheck()
         scheduleWalk()
     }
 
@@ -1581,6 +1582,20 @@ enum Diagnostics {
         expect(target(after: 1_440, settings: standard), cct: standard.dayCCT, coefficient: standard.dayBrightness,
                phase: .day, "起床")
 
+        var morning = standard
+        morning.wakeMinutes = 540
+        morning.bedMinutes = 0
+        assert(target(after: 60, settings: morning).effectiveGain != .identity)
+        for offset in [90.0, 93, 270] {
+            let restored = target(after: offset, settings: morning)
+            assert(restored.phase == .day && restored.effectiveGain == .identity, "早晨应完全撤销滤镜")
+        }
+        morning.dayBrightness = 0.8
+        assert(target(after: 93, settings: morning).gain != .identity)
+        morning.dayBrightness = 1
+        morning.dayCCT = 5500
+        assert(target(after: 93, settings: morning).gain != .identity)
+
         let solar = SolarClock.Events(
             sunrise: wake.addingTimeInterval(-30 * 60),
             sunset: wake.addingTimeInterval(600 * 60),
@@ -1621,6 +1636,119 @@ enum Diagnostics {
                cct: crossMidnight.nightCCT, coefficient: crossMidnight.nightBrightness,
                phase: .night, "跨午夜深夜")
         print("✓ 睡前、就寝、深夜、拂晓、黄昏与跨午夜边界正确")
+    }
+
+    /// 回归自检：显示器休眠 / 部分休眠 / 唤醒 / 拔线过程中，
+    /// 绝不能把 Amber 自己写入的暖色 LUT 误捕获为原始基线。
+    private static func gammaSleepBaselineCheck() {
+        func ramp(scale: CGGammaValue = 1.0) -> GammaController.Baseline {
+            let n = 16
+            let ch = (0..<n).map { CGGammaValue(Double($0) / Double(n - 1)) * scale }
+            return GammaController.Baseline(red: ch, green: ch, blue: ch)
+        }
+        func enc(_ gain: RGBGain) -> (CGGammaValue, CGGammaValue, CGGammaValue) {
+            (CGGammaValue(pow(gain.r, 1 / 2.2)),
+             CGGammaValue(pow(gain.g, 1 / 2.2)),
+             CGGammaValue(pow(gain.b, 1 / 2.2)))
+        }
+        func approx(_ a: CGGammaValue, _ b: CGGammaValue) -> Bool {
+            abs(a - b) < 0.0005
+        }
+
+        let evening = ColorScience.gain(forCCT: 4_300).scaled(by: 0.80)
+        let night = ColorScience.gain(forCCT: 2_700).scaled(by: 0.56)
+        let day = ColorScience.gain(forCCT: 6_500).scaled(by: 1.00)
+
+        var active: [CGDirectDisplayID] = [1]
+        var online: [CGDirectDisplayID] = [1]
+        var hw: [CGDirectDisplayID: GammaController.Baseline] = [1: ramp()]
+
+        let backend = GammaController.Backend(
+            activeDisplays: { active },
+            onlineDisplays: { online },
+            readTable: { hw[$0] },
+            writeTable: { id, table in hw[id] = table; return true }
+        )
+
+        // ① 休眠 + 重配置 + 休眠期间触发新增益 → 唤醒后不得把暖色 LUT 误当基线
+        do {
+            active = [1]; online = [1]; hw = [1: ramp()]
+            let c = GammaController(backend: backend)
+            assert(c.apply(evening), "场景①：施加傍晚增益失败")
+            active = [] // 显示器进入休眠，仍在线
+            c.handleDisplayReconfiguration()
+            assert(c.apply(night), "场景①：全休眠期间 apply 应保持无害成功")
+            active = [1] // 唤醒，硬件表仍保留傍晚 LUT
+            assert(!c.updateStompedBaselines(), "场景①：唤醒后不应误判为外部覆写")
+            assert(c.apply(day), "场景①：切换到白天增益失败")
+            let d = enc(day)
+            assert(approx(hw[1]!.red.last!, d.0)
+                && approx(hw[1]!.green.last!, d.1)
+                && approx(hw[1]!.blue.last!, d.2), "场景①：白天未恢复到干净色温")
+            c.restore()
+            assert(hw[1] == ramp(), "场景①：restore 后未回到原始基线")
+        }
+
+        // ② 多屏部分休眠：2 号屏休眠期间 1 号屏切深夜，2 号屏唤醒后仍保留自己对应的傍晚增益
+        do {
+            active = [1, 2]; online = [1, 2]; hw = [1: ramp(), 2: ramp()]
+            let c = GammaController(backend: backend)
+            assert(c.apply(evening), "场景②：双屏施加傍晚增益失败")
+            active = [1] // 2 号屏休眠
+            assert(c.apply(night), "场景②：1 号屏切深夜失败")
+            active = [1, 2] // 2 号屏唤醒，硬件仍保留傍晚 LUT
+            assert(!c.updateStompedBaselines(), "场景②：2 号屏唤醒不应误判为外部覆写")
+            assert(c.apply(day), "场景②：双屏切白天失败")
+            let d = enc(day)
+            for id in [CGDirectDisplayID(1), 2] {
+                assert(approx(hw[id]!.red.last!, d.0)
+                    && approx(hw[id]!.green.last!, d.1)
+                    && approx(hw[id]!.blue.last!, d.2), "场景②：显示器 \(id) 未回到白天")
+            }
+        }
+
+        // ③ 休眠期间关闭/暂停（restore）→ 唤醒后再 restore 才释放并还原基线
+        do {
+            active = [1]; online = [1]; hw = [1: ramp()]
+            let c = GammaController(backend: backend)
+            assert(c.apply(evening), "场景③：施加傍晚增益失败")
+            active = []
+            c.restore()
+            assert(c.unrestoredDisplays.contains(1), "场景③：休眠屏应保留在 unrestoredDisplays 中")
+            active = [1]
+            c.restore()
+            assert(c.unrestoredDisplays.isEmpty, "场景③：唤醒后 restore 应清空 unrestoredDisplays")
+            assert(hw[1] == ramp(), "场景③：唤醒后 restore 应精确还原基线")
+        }
+
+        // ④ 唤醒后 WindowServer 确实重置了 LUT → 应识别并替换为新基线
+        do {
+            let newBase = ramp(scale: 0.90)
+            active = [1]; online = [1]; hw = [1: ramp()]
+            let c = GammaController(backend: backend)
+            assert(c.apply(evening), "场景④：施加傍晚增益失败")
+            active = []
+            active = [1]; hw[1] = newBase
+            assert(c.updateStompedBaselines(), "场景④：系统重置 LUT 后应检测到外部覆写")
+            assert(c.apply(day, force: true), "场景④：按新基线施加白天增益失败")
+            let d = enc(day)
+            assert(approx(hw[1]!.red.last!, 0.90 * d.0)
+                && approx(hw[1]!.green.last!, 0.90 * d.1)
+                && approx(hw[1]!.blue.last!, 0.90 * d.2), "场景④：未基于新基线施加增益")
+        }
+
+        // ⑤ 外接屏物理拔出 → handleDisplayReconfiguration 应释放该屏
+        do {
+            active = [1, 2]; online = [1, 2]; hw = [1: ramp(), 2: ramp()]
+            let c = GammaController(backend: backend)
+            assert(c.apply(evening), "场景⑤：双屏施加增益失败")
+            active = [1]; online = [1]
+            c.handleDisplayReconfiguration()
+            assert(!c.unrestoredDisplays.contains(2), "场景⑤：物理断开后应移除 2 号屏")
+            assert(c.unrestoredDisplays.contains(1), "场景⑤：在线的 1 号屏应保留")
+        }
+
+        print("✓ 显示器休眠 / 多屏 / 拔线基线状态机回归检查通过\n")
     }
 
     // MARK: - 一天的排班走查

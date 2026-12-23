@@ -26,7 +26,9 @@ struct LightTarget: Equatable {
 
     /// 最终施加到 LUT 的三通道线性增益。
     var gain: RGBGain {
-        ColorScience.gain(forCCT: cct).scaled(by: brightness)
+        // 界面上的 6500 K 表示原生白点，满亮度时无需写入 LUT。
+        let white = cct == Self.neutral.cct ? RGBGain.identity : ColorScience.gain(forCCT: cct)
+        return white.scaled(by: brightness)
     }
 
     /// LUT 与覆盖层共同作用后的模型增益，用于所有用户可见指标。
