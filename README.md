@@ -15,24 +15,33 @@ If you want an alternative to **Night Shift or f.lux** that schedules both color
 
 [Download](https://github.com/TzJ2006/EyeCareAmber/releases/latest) · [Features](#features) · [Known limitations](#known-limitations) · [Self-tests](#self-tests)
 
+<p align="center">
+  <img src="docs/images/menu-en.png" width="34%" alt="Amber Smart mode menu at 22:15">
+  <img src="docs/images/day-night.svg" width="60%" alt="Illustration of daytime, evening, night and dawn color temperatures and brightness factors">
+</p>
+
+Example with bedtime at 23:30, wake at 07:30 and sunset adjustment off. The menu shows 22:15. The illustration approximates screen whites over time. Percentages are dimming factors applied on top of the system backlight.
+
 ---
 
 ## Quick start
 
-### Download
+### Install with Homebrew
 
-**Release note** — The [sleep and wake fix](https://github.com/TzJ2006/EyeCareAmber/commit/e39b0b4) is on `main`. If you use v1.2.0 and the screen stays warm after waking, [build from source](#build-from-source) for the fix.
-
-Grab the universal build from [Releases](https://github.com/TzJ2006/EyeCareAmber/releases).
+The [project’s Homebrew tap](https://github.com/TzJ2006/homebrew-tap) installs the universal build. If you installed Amber manually, quit it and move the existing app out of Applications first.
 
 ```bash
-unzip Amber-1.2.0-universal.zip
-mv Amber.app /Applications/
-xattr -dr com.apple.quarantine /Applications/Amber.app
+brew install --cask tzj2006/tap/eyecareamber
 open /Applications/Amber.app
 ```
 
-**The `xattr` line is required.** Release builds are ad-hoc signed, not notarized — there is no paid Apple Developer certificate behind this project. macOS quarantines anything downloaded from the internet it cannot verify and refuses to launch it. If you would rather not run that command, build from source instead; a locally built app never acquires the quarantine flag.
+If Homebrew reports an untrusted tap, review the [cask](https://github.com/TzJ2006/homebrew-tap/blob/main/Casks/eyecareamber.rb). If you trust it, run `brew trust --cask tzj2006/tap/eyecareamber` and retry the installation.
+
+### Download manually
+
+[Download Amber 1.2.1](https://github.com/TzJ2006/EyeCareAmber/releases/download/v1.2.1/Amber-1.2.1-universal.zip) for Apple Silicon and Intel. This release fixes lingering night colors after wake. Compare the ZIP’s SHA-256 with the [release checksum](https://github.com/TzJ2006/EyeCareAmber/releases/tag/v1.2.1), unzip it and drag Amber.app into Applications.
+
+Both methods use the same ad-hoc signed build without Apple notarization. If macOS blocks the first launch, verify the source and choose **System Settings → Privacy & Security → Open Anyway** only if you trust the download. You can also build from source.
 
 ### Build from source
 

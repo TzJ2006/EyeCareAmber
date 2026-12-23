@@ -15,24 +15,33 @@
 
 [下载](https://github.com/TzJ2006/EyeCareAmber/releases/latest) · [功能说明](#功能说明) · [已知限制](#已知限制) · [自检](#自检)
 
+<p align="center">
+  <img src="docs/images/menu-zh.png" width="34%" alt="琥珀护眼智能模式菜单 22:15">
+  <img src="docs/images/day-night.svg" width="60%" alt="白天、傍晚、深夜和拂晓的色温与亮度系数示意">
+</p>
+
+示例作息为 23:30 就寝、07:30 起床，关闭日落联动。菜单截图展示 22:15 的状态。旁图模拟屏幕白色随时间的变化，百分比表示调光系数，硬件背光由系统控制。
+
 ---
 
 ## 快速开始
 
-### 下载
+### 通过 Homebrew 安装
 
-**版本提示** — [休眠唤醒修复](https://github.com/TzJ2006/EyeCareAmber/commit/e39b0b4) 已合入 `main`。如果使用 v1.2.0 时唤醒后屏幕仍偏黄，可按下方说明从源码构建修复版。
-
-到 [Releases](https://github.com/TzJ2006/EyeCareAmber/releases) 取通用二进制版本。
+[项目维护的 Homebrew Tap](https://github.com/TzJ2006/homebrew-tap) 提供通用版安装包。如果之前手动安装过，请先退出 Amber 并将原应用移出“应用程序”文件夹。
 
 ```bash
-unzip Amber-1.2.0-universal.zip
-mv Amber.app /Applications/
-xattr -dr com.apple.quarantine /Applications/Amber.app
+brew install --cask tzj2006/tap/eyecareamber
 open /Applications/Amber.app
 ```
 
-**`xattr` 那行是必须的。** 发布版只做了临时签名、没有公证——这个项目背后没有付费的 Apple 开发者证书。macOS 会隔离一切从网上下载、且它无法验证的程序，直接拒绝启动。不想运行这条命令就从源码构建，本地构建出来的 app 不会带隔离标记。
+若 Homebrew 提示来源未受信任，请先查看 [Cask 文件](https://github.com/TzJ2006/homebrew-tap/blob/main/Casks/eyecareamber.rb)，确认后运行 `brew trust --cask tzj2006/tap/eyecareamber`，再重试安装。
+
+### 手动下载
+
+[下载 Amber 1.2.1](https://github.com/TzJ2006/EyeCareAmber/releases/download/v1.2.1/Amber-1.2.1-universal.zip)（Apple Silicon 和 Intel）。本版修复了休眠唤醒后屏幕偏黄的问题。将压缩包的 SHA-256 与[发布页](https://github.com/TzJ2006/EyeCareAmber/releases/tag/v1.2.1)上的校验值核对后，解压并把 Amber.app 拖入“应用程序”。
+
+两种安装方式使用同一份临时签名、未经 Apple 公证的应用。如果 macOS 阻止首次启动，请先确认来源可信，再前往「系统设置 → 隐私与安全性」选择「仍要打开」。也可以从源码构建。
 
 ### 从源码构建
 
