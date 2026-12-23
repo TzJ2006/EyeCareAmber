@@ -1,17 +1,27 @@
-# Amber
+# Amber · Screen dimming and color temperature for macOS
 
 > [中文文档](README.zh-Hans.md)
 
 [![CI](https://github.com/TzJ2006/EyeCareAmber/actions/workflows/ci.yml/badge.svg)](https://github.com/TzJ2006/EyeCareAmber/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A menu-bar lighting tool for macOS 15+. Native on Apple Silicon. Steady-state CPU: 0.0%.
+**Amber (EyeCareAmber)** is a free, open-source menu bar app for macOS 15 and later. It gradually warms and dims your screen in the evening and returns it to your daytime settings before you wake. It runs on Apple Silicon and Intel Macs.
+
+If you want an alternative to **Night Shift or f.lux** that schedules both color temperature and dimming, set your bedtime and wake time in Smart mode. For a 09:00 wake time, the morning transition runs from 08:30 to 09:00. Open your Mac halfway through and Amber picks up at the current point in the schedule.
+
+- **Privacy** — Scheduling works offline without location permission. Sunset timing can follow macOS Auto appearance or use optional coordinates.
+- **Display support** — Amber adjusts the gamma lookup table (LUT) and falls back to an overlay when needed. Disable Night Shift to avoid stacking filters. Gamma changes can affect HDR.
+- **Source** — Built with Swift and SwiftUI under the [MIT license](LICENSE). See the [schedule](Sources/Amber/Core/Schedule.swift), [display controller](Sources/Amber/Core/GammaController.swift) and [project index for AI assistants](llms.txt).
+
+[Download](https://github.com/TzJ2006/EyeCareAmber/releases/latest) · [Features](#features) · [Known limitations](#known-limitations) · [Self-tests](#self-tests)
 
 ---
 
 ## Quick start
 
 ### Download
+
+**Release note** — The [sleep and wake fix](https://github.com/TzJ2006/EyeCareAmber/commit/e39b0b4) is on `main`. If you use v1.2.0 and the screen stays warm after waking, [build from source](#build-from-source) for the fix.
 
 Grab the universal build from [Releases](https://github.com/TzJ2006/EyeCareAmber/releases).
 
@@ -194,7 +204,7 @@ Reference numbers:
 
 | Preset | Melanopic output | Relative output | Assumed backlight 30 / 120 / 400 nits |
 |---|---|---|---|
-| Day 6500 K ×1.00 | 99.9% | 100% | 30 / 120 / 400 nits |
+| Day 6500 K ×1.00 | 100% | 100% | 30 / 120 / 400 nits |
 | Bedtime 4300 K ×0.55 | 32.8% | 42.6% | 12.8 / 51.1 / 170.4 nits |
 | Deep night 2700 K ×0.56 | 15.3% | 30.0% | 9.0 / 36.0 / 120.1 nits |
 
@@ -222,7 +232,7 @@ The “locale code vs build product” check in `check-localization.py` exists f
 
 `--restore-test` writes a nonlinear fake calibration with an S-curve, runs the full “capture baseline → apply → restore” loop, compares the whole table pointwise, and subtracts a write-then-read control to isolate table-length resampling noise.
 
-**Why that test exists:** an early implementation called `CGDisplayRestoreColorSyncSettings()`, which on built-in XDR panels wiped the system-loaded calibration to a linear ramp and did not restore it — permanently breaking the user’s display calibration until re-login. Restore now writes back the original LUT captured at launch; attributable error 0.000000.
+**Why that test exists:** an early implementation called `CGDisplayRestoreColorSyncSettings()`, which on built-in XDR panels wiped the system-loaded calibration to a linear ramp and did not restore it — permanently breaking the user’s display calibration until re-login. Restore now writes back the original LUT captured before adjusting each display; attributable error 0.000000.
 
 ---
 

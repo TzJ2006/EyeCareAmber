@@ -1,0 +1,19 @@
+# Amber (EyeCareAmber, 琥珀护眼)
+
+> Free, MIT-licensed macOS 15+ menu bar app for scheduled screen dimming, blue light filtering and color temperature adjustment. Written in Swift and SwiftUI for Apple Silicon and Intel Macs.
+
+Smart mode uses bedtime and wake time, with optional sunset timing. The morning transition starts 30 minutes before wake time. The app adjusts display gamma tables and can fall back to an overlay. Its brightness factors describe relative screen output. They do not specify the hardware backlight setting or measure light at the eye.
+
+## User guides
+
+- [English guide](https://github.com/TzJ2006/EyeCareAmber#readme) — installation, features, limitations and research references.
+- [简体中文指南](https://github.com/TzJ2006/EyeCareAmber/blob/main/README.zh-Hans.md) — 安装、作息排班、色温与亮度设置。
+- [Latest release](https://github.com/TzJ2006/EyeCareAmber/releases/latest) — downloadable builds. The main branch may contain unreleased changes.
+
+## Source and verification
+
+- [Schedule](https://github.com/TzJ2006/EyeCareAmber/blob/main/Sources/Amber/Core/Schedule.swift) — phases, interpolation and adaptive timer intervals.
+- [Engine](https://github.com/TzJ2006/EyeCareAmber/blob/main/Sources/Amber/Core/Engine.swift) — sleep, wake and display changes.
+- [Gamma controller](https://github.com/TzJ2006/EyeCareAmber/blob/main/Sources/Amber/Core/GammaController.swift) — per-display calibration and restore.
+- [Color science](https://github.com/TzJ2006/EyeCareAmber/blob/main/Sources/Amber/Core/ColorScience.swift) — white point and modeled relative output.
+- [Diagnostics](https://github.com/TzJ2006/EyeCareAmber/blob/main/Sources/Amber/Diagnostics.swift) — run `swift run Amber --selftest` on macOS for schedule and simulated display tests.

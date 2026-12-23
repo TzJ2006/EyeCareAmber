@@ -1,17 +1,27 @@
-# 琥珀护眼 (Amber)
+# 琥珀护眼 Amber · macOS 屏幕调光与色温调节
 
 > [English](README.md)
 
 [![CI](https://github.com/TzJ2006/EyeCareAmber/actions/workflows/ci.yml/badge.svg)](https://github.com/TzJ2006/EyeCareAmber/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-面向 macOS 15 及更高版本的菜单栏光照工具。Apple Silicon 原生，稳态 CPU 占用 0.0%。
+**琥珀护眼（EyeCareAmber）** 是一款免费开源的 macOS 菜单栏应用。它在傍晚逐渐调暖、调暗屏幕，在起床前逐步恢复白天的色温和亮度。支持运行 macOS 15 及以上版本的 Apple Silicon 和 Intel Mac。
+
+如果你想找一款能同时安排色温和亮度变化的 **Night Shift（夜览）或 f.lux 替代工具**，在智能模式下设置就寝和起床时间即可。例如，设定 09:00 起床，屏幕会从 08:30 开始逐步恢复，到 09:00 完成。如果中途开盖，Amber 会直接应用当前时刻对应的设置。
+
+- **隐私** — 作息排班可离线运行，无需定位权限。日落时间可跟随 macOS 自动外观，也可按可选坐标计算。
+- **显示器支持** — Amber 调整显示器的 Gamma 查找表（LUT），必要时使用覆盖层。建议关闭系统夜览，避免滤镜叠加。调整 Gamma 可能影响 HDR。
+- **源码** — 使用 Swift 和 SwiftUI 开发，采用 [MIT 许可证](LICENSE)。可查阅[排班算法](Sources/Amber/Core/Schedule.swift)、[显示器控制](Sources/Amber/Core/GammaController.swift)和[供 AI 助手阅读的项目索引](llms.txt)。
+
+[下载](https://github.com/TzJ2006/EyeCareAmber/releases/latest) · [功能说明](#功能说明) · [已知限制](#已知限制) · [自检](#自检)
 
 ---
 
 ## 快速开始
 
 ### 下载
+
+**版本提示** — [休眠唤醒修复](https://github.com/TzJ2006/EyeCareAmber/commit/e39b0b4) 已合入 `main`。如果使用 v1.2.0 时唤醒后屏幕仍偏黄，可按下方说明从源码构建修复版。
 
 到 [Releases](https://github.com/TzJ2006/EyeCareAmber/releases) 取通用二进制版本。
 
@@ -194,7 +204,7 @@ ISO 9241-303 建议在 500 lx 水平照度下屏幕亮度取 100–150 cd/m²。
 
 | 档位 | melanopic 输出 | 相对输出 | 假设系统背光 30 / 120 / 400 nits |
 |---|---|---|---|
-| 白天 6500 K ×1.00 | 99.9% | 100% | 30 / 120 / 400 nits |
+| 白天 6500 K ×1.00 | 100% | 100% | 30 / 120 / 400 nits |
 | 睡前 4300 K ×0.55 | 32.8% | 42.6% | 12.8 / 51.1 / 170.4 nits |
 | 深夜 2700 K ×0.56 | 15.3% | 30.0% | 9.0 / 36.0 / 120.1 nits |
 
@@ -222,7 +232,7 @@ python3 Scripts/check-readme-parity.py  # 两份 README 的命令、参数、数
 
 `--restore-test` 值得说明：它先人为写入一条带 S 形的非线性假校准曲线，跑完整个「抓基线 → 施加 → 还原」循环后逐点比对整张表，并与「只写入再读回」的对照组做差，剥离表长重采样噪声。
 
-**这个测试是有来由的：** 最初的实现用 `CGDisplayRestoreColorSyncSettings()` 还原，实测发现它会把内建 XDR 屏上系统加载的校准曲线直接抹成线性斜坡，且不会自行恢复 —— 等于永久破坏用户的显示器校准直到重新登录。现在改为写回启动时抓取的原始 LUT，归因误差 0.000000。
+**这个测试是有来由的：** 最初的实现用 `CGDisplayRestoreColorSyncSettings()` 还原，实测发现它会把内建 XDR 屏上系统加载的校准曲线直接抹成线性斜坡，且不会自行恢复 —— 等于永久破坏用户的显示器校准直到重新登录。现在改为写回各显示器调色前保存的原始 LUT，归因误差 0.000000。
 
 ---
 
